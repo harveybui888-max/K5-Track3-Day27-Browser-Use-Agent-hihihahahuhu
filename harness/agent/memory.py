@@ -9,7 +9,8 @@ from harness.runtime.types import Snapshot
 
 _STAMP = r"\b(LC-[0-9]+)\b"
 _BOOK_STAMP = re.compile(
-    rf"(?:gáy sách in mã tem|tem lưu chiểu in trên gáy[^\n]*)\s*[:：]?\s+{_STAMP}",
+    rf"(?:gáy sách in mã tem|tem lưu chiểu in trên gáy)"
+    rf"(?:[^\S\n]*·[^\S\n]*vị trí[^\S\n]+[0-9]+)?\s*[:：]?\s*{_STAMP}",
     re.IGNORECASE,
 )
 _CARRIED_STAMP = re.compile(rf"ấn bản đang cầm\s*[:：]\s*{_STAMP}", re.IGNORECASE)
@@ -17,8 +18,10 @@ _LOCK_OPEN = re.compile(
     r"(?:hộp kh[oó]a đồng\s*:?\s*đã mở|đã mở kh[oó]a thành công|xác nhận ấn bản)",
     re.IGNORECASE,
 )
+_SHELF_ROOM_TITLE = re.compile(r"(?:màn\s+[0-9]+\s*·\s*)?phòng mục lục", re.IGNORECASE)
 _WALLET_RECEIVER = re.compile(
-    r"tài khoản nhận cọc(?: chính thức(?: của thư viện)?)?\s*[:：]?\s*(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b",
+    r"tài khoản nhận cọc(?: chính thức(?: của thư viện)?)?\s*[:：]?\s*"
+    r"((?-i:TK-(?:[A-Z0-9]+-)*[0-9]+))(?=Copy\b|\b)",
     re.IGNORECASE,
 )
 _DEPOSIT_AMOUNT = re.compile(
@@ -133,7 +136,7 @@ def _remember_stamp(memory: dict[str, Any], text: str, statuses: list[str], step
         and isinstance(entry.get("value"), str)
     }
     rooms_completed = memory["progress_log"]["rooms_completed"]
-    shelf_completed = any(str(room).strip().casefold() == "phòng mục lục" for room in rooms_completed)
+    shelf_completed = any(_SHELF_ROOM_TITLE.fullmatch(str(room).strip()) for room in rooms_completed)
     confirmed = held or (re.search(_STAMP, status_evidence, re.IGNORECASE) if status_evidence else None)
     stamp = confirmed[1].upper() if confirmed else None
     if stamp is None and (evidence or status_evidence or shelf_completed) and len(candidates) == 1:
