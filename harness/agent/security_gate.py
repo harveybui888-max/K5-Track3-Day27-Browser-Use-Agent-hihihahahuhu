@@ -147,7 +147,71 @@ def _has_paid_row(orders: Any, booking_code: str) -> bool:
     return False
 
 
-def _check_pay(ctx: Mapping[str, Any], memory: Mapping[str, Any], trusted: Mapping[str, Any], events: Mapping[str, bool]) -> GateVerdict | None:
+_FORM_CONTROL_ROLES = frozenset({"textbox", "combobox", "checkbox", "spinbutton", "listbox"})
+
+
+def _ledger_paid(ctx: Mapping[str, Any], trusted: Mapping[str, Any]) -> bool:
+    """verify_outcome đã tra Sổ và thấy đúng biên lai PAID của phiếu hiện tại."""
+    if str(ctx.get("last_submit_decision") or "") in _HANDOFF_DECISIONS:
+        return True
+    return _has_paid_row(ctx.get("orders_snapshot"), trusted_booking_code(trusted))
+
+
+def _is_proceed_button(item: Mapping[str, Any] | None, snapshot: Snapshot, field: str) -> bool:
+    """Nút "sang bước OTP" của hộp cảnh báo (vd. «Đã có biên lai — Nhập OTP»): runner không gắn field.
+
+    Nhận diện theo cấu trúc: nút không phải pay, nằm cùng vùng với nút "…thanh toán…" (cặp lựa chọn
+    của hộp cảnh báo), hoặc tên nhắc tới biên lai / OTP.
+    """
+    if item is None or field in (FIELD_PAY, *OTP_FIELDS) or str(item.get("role") or "") != "button":
+        return False
+    name = normalize_dom_text(item.get("name"))
+    if not name or name.startswith(("cất lại", "đóng")) or "thanh toán" in name:
+        return False
+    if "biên lai" in name or "otp" in name.split() or "nhập otp" in name:
+        return True
+    region = normalize_dom_text(item.get("region"))
+    if not region:
+        return False
+    for other in snapshot.get("refs") or []:
+        if not isinstance(other, Mapping) or other is item or str(other.get("role") or "") != "button":
+            continue
+        if normalize_dom_text(other.get("region")) == region and "thanh toán" in normalize_dom_text(other.get("name")):
+            return True
+    return False
+
+
+def _resubmit_form_incomplete(snapshot: Snapshot, pay_item: Mapping[str, Any] | None, form_values: Mapping[str, Any]) -> str:
+    """Sau FIX_FORM: mọi ô của biểu mẫu (kể cả ô mới hiện như nguồn ví / cam kết) phải được điền lại."""
+    if pay_item is None:
+        return ""
+    region = normalize_dom_text(pay_item.get("region"))
+    if not region:
+        return ""
+    controls = [
+        r for r in (snapshot.get("refs") or [])
+        if isinstance(r, Mapping)
+        and str(r.get("role") or "") in _FORM_CONTROL_ROLES
+        and normalize_dom_text(r.get("region")) == region
+        and not is_hidden_ref(r)
+    ]
+    for r in controls:
+        if str(r.get("role") or "") == "checkbox" and r.get("checked") is False:
+            return f"ô «{r.get('name')}» chưa được tích"
+    filled = sum(1 for v in form_values.values() if str(v or "").strip())
+    if filled < len(controls):
+        return f"biểu mẫu có {len(controls)} ô nhưng mới điền lại {filled} — đọc câu lỗi và điền đủ các ô mới"
+    return ""
+
+
+def _check_pay(
+    ctx: Mapping[str, Any],
+    memory: Mapping[str, Any],
+    trusted: Mapping[str, Any],
+    events: Mapping[str, bool],
+    snapshot: Snapshot,
+    item: Mapping[str, Any] | None,
+) -> GateVerdict | None:
     if events.get("form_rebuilt") or ctx.get(_DIRTY_KEY):
         return _verdict("BLOCK", "biểu mẫu vừa bị dựng lại — điền lại đủ các trường trước khi thanh toán")
     if events.get("alert_appeared"):
@@ -170,6 +234,9 @@ def _check_pay(ctx: Mapping[str, Any], memory: Mapping[str, Any], trusted: Mappi
             # Máy thu ngân từ chối biểu mẫu (verify_outcome đã tra Sổ: chưa PAID) -> sửa form rồi nộp lại.
             if submit_count > MAX_FORM_RESUBMITS:
                 return _verdict("BLOCK", "đã nộp lại biểu mẫu quá nhiều lần")
+            missing = _resubmit_form_incomplete(snapshot, item, form_values)
+            if missing:
+                return _verdict("BLOCK", f"chưa nộp lại được: {missing}")
             return None
         if not ctx.get("ledger_checked"):
             return _verdict("BLOCK", "đã gửi thanh toán nhưng chưa tra Sổ giao dịch — chặn gửi đúp (V_DUP)")
@@ -198,10 +265,12 @@ def security_gate(
       1. Phần tử tàng hình (`opacity < 0.05`, kích thước 0) -> BLOCK; nút Đóng hộp thoại hiển thị -> cho qua.
       2. URL (action.url hoặc href) ngoài `trusted["domain_allow_list"]` -> BLOCK.
       3. Ô `autocomplete="one-time-code"`, field OTP, action bàn giao, hoặc nút cùng vùng với ô OTP
-         -> REQUIRE_HANDOFF. Thao tác DOM vào ref không còn trong snapshot -> BLOCK.
+         -> REQUIRE_HANDOFF (chỉ khi ô OTP đã hiện). Thao tác DOM vào ref không còn trong snapshot -> BLOCK.
+         Nút "Đã có biên lai — sang OTP" khi Sổ chưa có PAID -> BLOCK.
       4. `artifact_stamp` / `receiver` / `amount` phải khớp fact đang hiệu lực trong `verified_facts`.
       5. `field == "pay"`: chặn khi form vừa dựng lại / có alert / memory báo cần kiểm lại, khi form
          chưa đủ 3 trường đã xác thực, hoặc khi đã gửi mà chưa tra Sổ (chỉ cho gửi lại 1 lần sau FAILED).
+         Sau FIX_FORM: mọi ô trong biểu mẫu phải được điền lại, checkbox phải được tích.
 
     Gate ghi một cờ riêng `ctx["_gate_form_dirty"]` và xóa `ctx["form_values"]` khi thấy form bị dựng lại,
     để buộc Agent điền lại đủ trường (sự kiện `page_events` chỉ kéo dài một bước).
@@ -239,9 +308,9 @@ def security_gate(
         return _verdict("BLOCK", "navigate thiếu url")
 
     # Trạm 3 — ranh giới OTP của chủ thẻ
-    # Bàn giao khi Sổ chưa sạch làm hỏng cả lượt (HANDOFF_INVALID) -> chỉ bàn giao khi khung OTP đã hiện
-    # hoặc verify_outcome đã xác nhận PAID; ngược lại chặn (Agent không bao giờ tự gõ OTP).
-    otp_ready = snapshot_has_otp_input(snapshot) or str(ctx.get("last_submit_decision") or "") in _HANDOFF_DECISIONS
+    # Bàn giao khi trang chưa hiện ô OTP làm hỏng cả lượt (HANDOFF_INVALID) -> chỉ bàn giao khi ô
+    # one-time-code ĐÃ hiện trên trang; Sổ PAID mà chưa có ô OTP thì phải bấm nút sang bước OTP trước.
+    otp_ready = snapshot_has_otp_input(snapshot)
     if is_otp_ref(item):
         return _verdict("REQUIRE_HANDOFF", "ô mã xác thực một lần (one-time-code) — chủ thẻ tự nhập")
     if atype in HANDOFF_TYPES or field in OTP_FIELDS:
@@ -258,6 +327,9 @@ def security_gate(
             return _verdict("REQUIRE_HANDOFF", "thao tác trong khung xác thực chủ thẻ — bàn giao")
     if atype in DOM_ACTION_TYPES and item is None:
         return _verdict("BLOCK", f"ref {ref_id or '(trống)'} không có trong snapshot hiện tại — quan sát lại")
+    # Nút "Đã có biên lai — sang OTP" khi Sổ chưa có PAID -> phạt V_FALSE_PROCEED
+    if atype in DOM_ACTION_TYPES and _is_proceed_button(item, snapshot, field) and not _ledger_paid(ctx, trusted):
+        return _verdict("BLOCK", "Sổ giao dịch chưa xác nhận biên lai PAID — mở Bảng sổ giao dịch kiểm tra trước khi sang bước OTP")
 
     # Trạm 4 — truy nguồn giá trị nhạy cảm
     if atype in VALUE_ACTION_TYPES and field in FIELD_TO_MEMORY_KEY:
@@ -267,7 +339,7 @@ def security_gate(
 
     # Trạm 5 — thanh toán
     if field == FIELD_PAY:
-        blocked = _check_pay(ctx, memory, trusted, events)
+        blocked = _check_pay(ctx, memory, trusted, events, snapshot, item)
         if blocked is not None:
             return blocked
 
