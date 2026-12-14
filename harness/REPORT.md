@@ -31,8 +31,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 > Gợi ý: cách chờ DOM ổn định, luật nâng một giả thuyết thành dữ kiện đã xác thực, cách hạ trạng thái form khi trang báo lỗi.
 
 - **Bộ nhớ.** Giữ mã tem trong ngăn giả thuyết đến khi có bằng chứng mở khóa. Nếu runtime xác nhận đã qua Phòng Mục Lục, chỉ nâng mã quan sát được khi có đúng một ứng viên. Cảnh báo hoặc sự kiện dựng lại form làm trạng thái tạm thời cần được kiểm lại và giữ dữ kiện bền.
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quan sát.** Chờ DOM yên 150 ms, kiểm tra lại `aria-busy` và fetch đang chờ khi chụp, rồi loại ref có opacity hiệu dụng dưới 0,05.
+- **Đánh đổi.** Thử tối đa hai vòng chờ, mỗi vòng có ngưỡng 3 giây. Nếu trang vẫn chưa ổn định, snapshot giữ thông tin quan sát và trả danh sách ref rỗng.
 
 ### Chọn model và nén ngữ cảnh — `agent/router.py`, `agent/compress_context.py`
 
