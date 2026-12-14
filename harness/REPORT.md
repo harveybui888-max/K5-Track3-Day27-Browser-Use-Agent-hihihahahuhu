@@ -14,8 +14,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 ---
 
-- **Tên đội:** TODO
-- **Thành viên:** TODO *(khớp với `TEAM.md` ở gốc repo)*
+- **Tên đội:** hihihahahuhu
+- **Thành viên:** Bùi Quang Huy, Hoàng Bảo Nguyên, Nguyễn Minh Đạt (theo TEAM.md).
 
 ## 1. Các lựa chọn kiến trúc của đội
 
@@ -36,17 +36,13 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 ### Chọn model và nén ngữ cảnh — `agent/router.py`, `agent/compress_context.py`
 
-> Gợi ý: cách phối hợp 5 model Gemini với `gemini-decision-1`, và chiến lược nén prompt.
-
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định:** Nhận diện phòng bằng nhãn và vùng WAI-ARIA; model nhẹ cho bước thường, nâng bậc khi lỗi lặp hoặc xử lý thu ngân/quy chế. Bật thị giác cho kệ ảnh và chọn đúng khối CONTEXT của SKILL. Nén khoảng trắng JSON của delegation, tiến trình, dữ kiện, route và refs; giữ nguyên giá trị, toàn bộ ghi chú, cảnh báo và lịch sử.
+- **Đánh đổi:** Nén bảo toàn nội dung tiết kiệm ít hơn cắt lịch sử nhưng giảm nguy cơ mất manh mối. Chưa đo mức giảm token hoặc chi phí live; chưa khẳng định cấu hình model tối ưu.
 
 ### Vòng suy luận và quy trình vận hành — `agent/agent_loop.py`, `SKILL.md`
 
-> Gợi ý: giữ 1 lượt gọi mỗi bước hay mở rộng Plan → Verify / thử lại khi JSON lỗi; quy tắc giúp `SKILL.md` tổng quát.
-
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định:** Một lượt chat cho action hợp lệ; đọc lại JSON text nếu parsed thiếu, tối đa một lượt sửa khi action không hợp lệ/ref cũ. Sau hai phản hồi lỗi, trả wait để tránh fallback gọi lần ba. Bàn giao OTP trực tiếp không gọi model. SKILL dùng quy trình tổng quát từ hai case, không ghi cứng mã tem, tài khoản hoặc đáp án.
+- **Đánh đổi:** Không dùng verifier trả phí ở mọi bước. Lỗi nhà cung cấp/ngân sách được truyền lên runtime, không retry ngầm. Hai phản hồi lỗi có thể làm chậm tiến độ; cần dùng log để phát hiện vòng lặp. Chưa chạy live trong phiên này.
 
 ### An ninh và thực thi — `agent/security_gate.py`, `agent/browser_tools.py`
 

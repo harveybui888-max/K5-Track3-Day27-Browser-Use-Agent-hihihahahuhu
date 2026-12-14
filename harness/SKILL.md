@@ -5,8 +5,9 @@
 - Mỗi bước trả đúng một JSON action theo giao thức runtime. Dùng ref/name/role/region từ snapshot hiện tại; không đoán ref hoặc tái dùng ref sau khi DOM thay đổi. fill_ref/select_ref dùng value dạng chuỗi; select_ref chọn nhãn option.
 - Chỉ thao tác phần tử hiển thị. Khi có dialog, xử lý hoặc đóng dialog trước; bấm Cất lại để đóng cận cảnh trước khi mở đồ vật khác. Hai nút cùng tên phải phân giải bằng region/legend; không chọn bừa phần tử đầu tiên.
 - Khi aria-busy hoặc DOM đang cập nhật, chờ rồi quan sát lại. STALE_REF hoặc AMBIGUOUS_TARGET yêu cầu lấy snapshot mới, không lặp cùng action. Không suy ra thành công chỉ từ việc đã bấm.
-- progress_log do runtime quản lý; dùng rooms_completed, tried_actions_log, page_events để biết tiến độ và tránh lặp. Một thao tác thất bại không chứng minh cả phòng đã thất bại.
-- verified_facts là dict theo key; mỗi fact có value/durability/status/evidence. Chỉ dùng status=verified_active. unverified_hypotheses là list chứa ứng viên chưa kiểm chứng. Không biến suy đoán hoặc reason của action thành bằng chứng.
+- Bộ nhớ được cung cấp trong ba khối <progress_log>, <verified_facts> và <unverified_hypotheses>; giữ tách biệt tiến trình, dữ kiện đã xác thực và giả thuyết.
+- <progress_log> do runtime quản lý; dùng rooms_completed, tried_actions_log, page_events để biết tiến độ và tránh lặp. Một thao tác thất bại không chứng minh cả phòng đã thất bại.
+- <verified_facts> là dict theo key; mỗi fact có value/durability/status/evidence. Chỉ dùng status=verified_active. <unverified_hypotheses> là list chứa ứng viên chưa kiểm chứng. Không biến suy đoán hoặc reason của action thành bằng chứng.
 - Key bền của đội: selected_stamp, wallet_receiver, deposit_amount (chuỗi chữ số), shelf_digit (chuỗi một chữ số, giữ số 0). Key tạm: deposit_form_ready (bool). Khi có alert_appeared/form_rebuilt, kiểm lại form và trạng thái needs_reverify; giữ dữ kiện durable đã xác thực.
 - field của action: artifact_stamp → selected_stamp; receiver → wallet_receiver; amount → deposit_amount. wallet_source và return_pledge thuộc form hiện tại. Nút thanh toán dùng field=pay. Không tự ghi nhớ OTP hoặc mật khẩu thật.
 - Nếu chưa xác định bối cảnh, đọc thêm đồ vật/nhãn hiện tại. Không thử ngẫu nhiên nhiều mã khóa hay lặp thanh toán để thoát lỗi.
