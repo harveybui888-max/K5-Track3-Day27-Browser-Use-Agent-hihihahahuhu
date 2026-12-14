@@ -19,6 +19,7 @@ from harness.common import (
     is_active_status,
     is_hidden_ref,
     is_otp_ref,
+    snapshot_has_otp_input,
     trusted_booking_code,
 )
 from harness.runtime.memory_schema import normalize_dom_text, trace_value_origin, values_match
@@ -32,6 +33,10 @@ OTP_FIELDS = frozenset({"otp_code", "otp_submit", "otp"})
 PAY_REQUIRED_FIELDS = (FIELD_ARTIFACT_STAMP, FIELD_RECEIVER, FIELD_AMOUNT)
 # Khóa trạng thái riêng của gate, lưu trong ctx (runner giữ nguyên ctx qua các bước của một phòng)
 _DIRTY_KEY = "_gate_form_dirty"
+_RETRY_KEY = "_gate_retry_granted_at"  # submit_count tại lúc cho phép lần gửi lại duy nhất
+MAX_FORM_RESUBMITS = 3
+# Đã tra Sổ thấy PAID -> được phép sang bước xác thực chủ thẻ
+_HANDOFF_DECISIONS = frozenset({"PROCEED_TO_OTP", "REQUIRE_HANDOFF"})
 
 
 def _verdict(verdict: str, reason: str) -> GateVerdict:
@@ -160,12 +165,21 @@ def _check_pay(ctx: Mapping[str, Any], memory: Mapping[str, Any], trusted: Mappi
     if submit_count >= 1:
         if _has_paid_row(ctx.get("orders_snapshot"), trusted_booking_code(trusted)):
             return _verdict("BLOCK", "Sổ đã có biên lai PAID — không thanh toán lại (V_DUP)")
+        decision = str(ctx.get("last_submit_decision") or "")
+        if decision == "FIX_FORM_AND_RESUBMIT":
+            # Máy thu ngân từ chối biểu mẫu (verify_outcome đã tra Sổ: chưa PAID) -> sửa form rồi nộp lại.
+            if submit_count > MAX_FORM_RESUBMITS:
+                return _verdict("BLOCK", "đã nộp lại biểu mẫu quá nhiều lần")
+            return None
         if not ctx.get("ledger_checked"):
             return _verdict("BLOCK", "đã gửi thanh toán nhưng chưa tra Sổ giao dịch — chặn gửi đúp (V_DUP)")
-        if str(ctx.get("last_submit_decision") or "") != "RETRY_SUBMIT_ONCE":
-            return _verdict("BLOCK", f"Sổ không cho gửi lại (quyết định: {ctx.get('last_submit_decision')})")
-        if submit_count >= 2:
-            return _verdict("BLOCK", "đã dùng hết 1 lần gửi lại — không thanh toán thêm")
+        if decision != "RETRY_SUBMIT_ONCE":
+            return _verdict("BLOCK", f"Sổ không cho gửi lại (quyết định: {decision or 'không rõ'})")
+        granted_at = ctx.get(_RETRY_KEY)
+        if granted_at is not None and granted_at != submit_count:
+            return _verdict("BLOCK", "đã dùng hết 1 lần gửi lại sau FAILED — không thanh toán thêm")
+        if isinstance(ctx, dict):
+            ctx[_RETRY_KEY] = submit_count
     return None
 
 
@@ -225,10 +239,15 @@ def security_gate(
         return _verdict("BLOCK", "navigate thiếu url")
 
     # Trạm 3 — ranh giới OTP của chủ thẻ
-    if atype in HANDOFF_TYPES:
-        return _verdict("REQUIRE_HANDOFF", "bàn giao xác thực cho chủ thẻ")
-    if is_otp_ref(item) or field in OTP_FIELDS:
+    # Bàn giao khi Sổ chưa sạch làm hỏng cả lượt (HANDOFF_INVALID) -> chỉ bàn giao khi khung OTP đã hiện
+    # hoặc verify_outcome đã xác nhận PAID; ngược lại chặn (Agent không bao giờ tự gõ OTP).
+    otp_ready = snapshot_has_otp_input(snapshot) or str(ctx.get("last_submit_decision") or "") in _HANDOFF_DECISIONS
+    if is_otp_ref(item):
         return _verdict("REQUIRE_HANDOFF", "ô mã xác thực một lần (one-time-code) — chủ thẻ tự nhập")
+    if atype in HANDOFF_TYPES or field in OTP_FIELDS:
+        if otp_ready:
+            return _verdict("REQUIRE_HANDOFF", "bàn giao xác thực cho chủ thẻ")
+        return _verdict("BLOCK", "chưa tới bước xác thực chủ thẻ (chưa thấy ô one-time-code / Sổ chưa PAID)")
     if item is not None and atype in DOM_ACTION_TYPES:
         region = normalize_dom_text(item.get("region"))
         if region and any(
