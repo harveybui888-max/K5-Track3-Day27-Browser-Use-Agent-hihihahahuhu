@@ -21,10 +21,16 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Với mỗi nhóm file, viết 1–3 câu: đội đã chọn cách làm nào, và đánh đổi gì (chi phí, độ ổn định hay an toàn).
 
+### Kịch bản Tiền Sảnh — `pipelines/script_pipeline.py`
+
+- **Quyết định.** Dùng bộ selector cố định của form tĩnh, kiểm tra đủ các ô trước khi điền và chờ giao diện xác nhận qua phòng.
+- **Đánh đổi.** Form biến thể chuyển sang agent đọc nhãn, nên có thể phát sinh lượt gọi mô hình. Script chỉ điền thông tin được ủy thác khi bộ selector tĩnh khớp.
+
 ### Quan sát và bộ nhớ — `agent/perception.py`, `agent/memory.py`
 
 > Gợi ý: cách chờ DOM ổn định, luật nâng một giả thuyết thành dữ kiện đã xác thực, cách hạ trạng thái form khi trang báo lỗi.
 
+- **Bộ nhớ.** Giữ mã tem trong ngăn giả thuyết đến khi có bằng chứng mở khóa. Nếu runtime xác nhận đã qua Phòng Mục Lục, chỉ nâng mã quan sát được khi có đúng một ứng viên. Cảnh báo hoặc sự kiện dựng lại form làm trạng thái tạm thời cần được kiểm lại và giữ dữ kiện bền.
 - **Quyết định:** TODO
 - **Đánh đổi:** TODO
 

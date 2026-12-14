@@ -4,53 +4,56 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 
+def _fallback(error_code: str, detail: str) -> dict[str, Any]:
+    return {"ok": False, "passed": False, "error_code": error_code, "fallback_to_agent": True, "detail": detail}
+
+
 def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, Any]:
-    """Thử chạy kịch bản Playwright cố định ($0, < 1s) ở Tiền Sảnh; nhường cho Agent khi cấu trúc DOM biến đổi.
+    """Chạy form Tiền Sảnh tĩnh và xác nhận dấu hiệu qua phòng trên DOM."""
+    from playwright.sync_api import Error as PlaywrightError
 
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k Pipeline   # $0, không gọi LLM
+    fields = (
+        ("#member-id", "member_id"),
+        ("#member-password", "password"),
+        ("#booking-ref", "booking_code"),
+    )
+    if any(not credentials.get(key) for _, key in fields):
+        return _fallback("MISSING_CREDENTIALS", "Thiếu thông tin đăng nhập được ủy thác.")
 
-    Bản nền đang chạy (Naive Baseline):
-      Mở nút "Trạm kiểm thẻ thành viên" (nếu đang hiện) rồi điền 3 ô cơ bản (`#member-id`,
-      `#member-password`, `#booking-ref`) và bấm `#btn-checkin-submit` để qua ngay Phòng 0 trên
-      `public_case_1` từ phút đầu. Nếu thiếu bất kỳ selector nào (ví dụ giao diện v2 trên
-      `public_case_2` / đề ẩn), trả `{"ok": False, "passed": False, "fallback_to_agent": True}`
-      để `harness/runtime/runner.py` chuyển mượt sang vòng lặp Agent.
+    try:
+        inputs = [(page.locator(selector), key) for selector, key in fields]
+        submit = page.locator("#btn-checkin-submit")
+        controls = [locator for locator, _ in inputs] + [submit]
+        if any(locator.count() != 1 for locator in controls):
+            return _fallback("NOT_FOUND", "Cấu trúc form Tiền Sảnh không khớp kịch bản tĩnh.")
+        static_form = page.locator(
+            'form:has(> input#member-id ~ input#member-password[type="password"] '
+            "~ input#booking-ref ~ button#btn-checkin-submit)"
+        )
+        if static_form.count() != 1:
+            return _fallback("FORM_UNAVAILABLE", "Thứ tự hoặc kiểu trường của form Tiền Sảnh đã đổi.")
 
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Trên UI tĩnh có đủ 4 selector duy nhất: hoàn tất Phòng 0 trong < 1s với $0 LLM (`ok=True`, `passed=True`).
-      - Trên UI biến đổi (đổi id ngẫu nhiên / đổi thứ tự ô): không crash, không bấm nhầm, trả ngay
-        `fallback_to_agent=True` để Agent đọc nhãn `<label>` thật và dùng `{{VAULT_PASSWORD}}`.
+        if not all(locator.is_visible() for locator in controls):
+            kiosk = page.locator('button[aria-controls="cu-kiosk"]')
+            if kiosk.count() == 1 and kiosk.is_visible() and kiosk.is_enabled():
+                kiosk.click(timeout=500)
 
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Nên mở rộng script Playwright dò nhãn ngữ nghĩa (`get_by_label`) để giải cả UI biến đổi với $0,
-      hay giữ script thật gọn rồi chuyển nhanh `fallback_to_agent=True`? Ghi rõ đánh đổi vào `harness/REPORT.md`.
-    """
-    kiosk_btn = page.get_by_role("button", name="Trạm kiểm thẻ thành viên", exact=True)
-    if kiosk_btn.count() == 1:
-        kiosk_btn.click(timeout=2000)
+        if any(locator.count() != 1 or not locator.is_visible() or not locator.is_enabled()
+               for locator in controls) or any(not locator.is_editable() for locator, _ in inputs):
+            return _fallback("FORM_UNAVAILABLE", "Form Tiền Sảnh chưa sẵn sàng để điền.")
+        for locator, key in inputs:
+            locator.fill(str(credentials[key]), timeout=150)
+        submit.click(timeout=200)
+        page.locator("main.room-m0.is-complete, main.room:not(.room-m0)").wait_for(
+            state="visible", timeout=650
+        )
+    except PlaywrightError:
+        return _fallback("CHECKIN_UNCONFIRMED", "Không xác nhận được Tiền Sảnh đã hoàn tất.")
 
-    required_selectors = ("#member-id", "#member-password", "#booking-ref", "#btn-checkin-submit")
-
-    # [Bước TODO 1.1]: Kiểm tra tính duy nhất & trạng thái hiển thị của từng selector trước khi thao tác;
-    # có thể bổ sung nhánh dò theo nhãn `<label>` an toàn nếu đội chọn mở rộng script $0.
-    if any(page.locator(sel).count() != 1 for sel in required_selectors):
-        return {
-            "ok": False,
-            "passed": False,
-            "error_code": "NOT_FOUND",
-            "fallback_to_agent": True,
-            "detail": f"Selector cứng không khớp ({required_selectors}) → chuyển sang vòng lặp Agent.",
-        }
-
-    page.fill("#member-id", str(credentials["member_id"]))
-    page.fill("#member-password", str(credentials["password"]))
-    page.fill("#booking-ref", str(credentials["booking_code"]))
-    page.click("#btn-checkin-submit")
     return {
         "ok": True,
         "passed": True,
         "error_code": "OK",
-        "fallback_to_agent": True,
-        "detail": "Bản nền đã gửi biểu mẫu Tiền Sảnh bằng script $0.",
+        "fallback_to_agent": False,
+        "detail": "Giao diện xác nhận đã qua Tiền Sảnh bằng script $0.",
     }
