@@ -5,6 +5,7 @@ import json
 from typing import Any, Callable, Mapping
 
 from harness.common import ACTION_TYPES, DOM_ACTION_TYPES, snapshot_has_otp_input
+from harness.policy import decide as policy_decide
 from harness.runtime.types import Snapshot, StepContext
 
 
@@ -57,6 +58,11 @@ def run_agent_step(
     ctx: StepContext,
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any] | None:
+    # Bước rõ ràng: chính sách tất định $0 (không gọi model chat). None -> model dự phòng bên dưới.
+    planned = policy_decide(snapshot, route, ctx, llm_tools)
+    if planned is not None:
+        return planned
+
     if snapshot_has_otp_input(snapshot):
         otp = next(r for r in snapshot.get("refs", [])
                    if str(r.get("autocomplete") or "").strip().casefold() == "one-time-code")

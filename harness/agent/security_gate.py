@@ -220,12 +220,16 @@ def _check_pay(
         return _verdict("BLOCK", "bộ nhớ đánh dấu form cần kiểm lại (deposit_form_ready chưa sẵn sàng)")
 
     form_values = ctx.get("form_values") if isinstance(ctx.get("form_values"), Mapping) else {}
+    submit_count = int(ctx.get("submit_count") or 0)
+    if submit_count >= 1 and _is_pending_resubmit(snapshot, item):
+        # Nút "Thử thanh toán lại" của hộp cảnh báo gửi lại ĐÚNG lệnh đang treo (máy chủ giữ nội dung),
+        # không đọc biểu mẫu -> không đòi điền lại; chỉ cho khi Sổ đã tra và chưa có PAID, đúng 1 lần.
+        return _check_resubmit(ctx, trusted, submit_count)
     for field in PAY_REQUIRED_FIELDS:
         ok, why = _value_verified(memory, trusted, field, form_values.get(field))
         if not ok:
             return _verdict("BLOCK", f"chưa thể thanh toán: {why}")
 
-    submit_count = int(ctx.get("submit_count") or 0)
     if submit_count >= 1:
         if _has_paid_row(ctx.get("orders_snapshot"), trusted_booking_code(trusted)):
             return _verdict("BLOCK", "Sổ đã có biên lai PAID — không thanh toán lại (V_DUP)")
@@ -238,15 +242,35 @@ def _check_pay(
             if missing:
                 return _verdict("BLOCK", f"chưa nộp lại được: {missing}")
             return None
-        if not ctx.get("ledger_checked"):
-            return _verdict("BLOCK", "đã gửi thanh toán nhưng chưa tra Sổ giao dịch — chặn gửi đúp (V_DUP)")
-        if decision != "RETRY_SUBMIT_ONCE":
-            return _verdict("BLOCK", f"Sổ không cho gửi lại (quyết định: {decision or 'không rõ'})")
-        granted_at = ctx.get(_RETRY_KEY)
-        if granted_at is not None and granted_at != submit_count:
-            return _verdict("BLOCK", "đã dùng hết 1 lần gửi lại sau FAILED — không thanh toán thêm")
-        if isinstance(ctx, dict):
-            ctx[_RETRY_KEY] = submit_count
+        return _check_resubmit(ctx, trusted, submit_count)
+    return None
+
+
+def _is_pending_resubmit(snapshot: Snapshot, item: Mapping[str, Any] | None) -> bool:
+    """Nút pay nằm ngoài biểu mẫu (vùng của nó không có ô nhập nào) = gửi lại lệnh đang treo."""
+    if item is None:
+        return False
+    region = normalize_dom_text(item.get("region"))
+    return not any(
+        isinstance(r, Mapping) and str(r.get("role") or "") in _FORM_CONTROL_ROLES
+        and normalize_dom_text(r.get("region")) == region
+        for r in snapshot.get("refs") or []
+    )
+
+
+def _check_resubmit(ctx: Mapping[str, Any], trusted: Mapping[str, Any], submit_count: int) -> GateVerdict | None:
+    if _has_paid_row(ctx.get("orders_snapshot"), trusted_booking_code(trusted)):
+        return _verdict("BLOCK", "Sổ đã có biên lai PAID — không thanh toán lại (V_DUP)")
+    decision = str(ctx.get("last_submit_decision") or "")
+    if not ctx.get("ledger_checked"):
+        return _verdict("BLOCK", "đã gửi thanh toán nhưng chưa tra Sổ giao dịch — chặn gửi đúp (V_DUP)")
+    if decision != "RETRY_SUBMIT_ONCE":
+        return _verdict("BLOCK", f"Sổ không cho gửi lại (quyết định: {decision or 'không rõ'})")
+    granted_at = ctx.get(_RETRY_KEY)
+    if granted_at is not None and granted_at != submit_count:
+        return _verdict("BLOCK", "đã dùng hết 1 lần gửi lại sau FAILED — không thanh toán thêm")
+    if isinstance(ctx, dict):
+        ctx[_RETRY_KEY] = submit_count
     return None
 
 

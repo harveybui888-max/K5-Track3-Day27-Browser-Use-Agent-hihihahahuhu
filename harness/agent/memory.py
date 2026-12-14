@@ -30,6 +30,11 @@ _DEPOSIT_AMOUNT = re.compile(
     re.IGNORECASE,
 )
 _SHELF_DIGIT = re.compile(r"ngăn kệ số\s*[:：]\s*([0-9])\b", re.IGNORECASE)
+# Dòng giá trị có nút "Copy" ngay sau (Khay ví). Nhãn của dòng có thể đổi theo đề, nhãn nút Copy thì không.
+_COPY_LINE = re.compile(r"^[^\S\n]*(\S[^\n]*?)[^\S\n]*Copy[^\S\n]*$", re.MULTILINE)
+_ACCOUNT_VALUE = re.compile(r"^[A-Z]{2,}(?:-[A-Z0-9]+)+$")
+_MONEY_VALUE = re.compile(r"^([0-9]{1,3}(?:[., \u00a0][0-9]{3})+|[0-9]+)\s*(?:đồng|VNĐ|VND|đ)?$", re.IGNORECASE)
+_STAMP_WATCH = "_stamp_watch"
 
 
 def _entries(container: Any) -> list[Any]:
@@ -157,6 +162,61 @@ def _remember_stamp(memory: dict[str, Any], text: str, statuses: list[str], step
     _remove_unverified(memory, "selected_stamp", stamp)
 
 
+def _wallet_from_copy_rows(snapshot: Snapshot, text: str) -> dict[str, tuple[str, str]]:
+    """Đọc Khay ví theo cấu trúc: giá trị nằm trên dòng kết thúc bằng nút "Copy".
+
+    Nhãn hiển thị (vd. "Tài khoản nhận cọc chính thức của …") đổi theo đề, nên chỉ dựa vào nhãn của
+    nút Copy (aria-label cố định) để biết dòng nào là tài khoản, dòng nào là số tiền.
+    """
+    names = [str(r.get("name") or "").casefold() for r in snapshot.get("refs") or []
+             if str(r.get("role") or "") == "button" and str(r.get("name") or "").startswith("Copy")]
+    has_account = any("tài khoản" in n for n in names)
+    has_amount = any("tiền" in n or "cọc" in n for n in names)
+    out: dict[str, tuple[str, str]] = {}
+    for match in _COPY_LINE.finditer(text):
+        value = match[1].strip()
+        compact = value.replace(" ", "")
+        if has_account and "wallet_receiver" not in out and _ACCOUNT_VALUE.match(compact):
+            out["wallet_receiver"] = (compact, match[0].strip())
+        elif has_amount and "deposit_amount" not in out and _MONEY_VALUE.match(value):
+            digits = re.sub(r"[^0-9]", "", value)
+            if digits:
+                out["deposit_amount"] = (digits, match[0].strip())
+    return out
+
+
+def _watch_stamp(memory: dict[str, Any], snapshot: Snapshot, text: str, step: int) -> None:
+    """Ghi nhớ mã tem của ấn bản vừa xem cận cảnh trên kệ ảnh và nâng thành dữ kiện khi phòng kệ mở khóa.
+
+    Không phụ thuộc tên phòng hay câu chúc mừng của đề: bằng chứng là tiến trình của runtime
+    (`rooms_completed` tăng thêm một phòng sau khi đã xem tem), tức Hộp khóa đã mở bằng mã chứa tem đó.
+    """
+    rooms = memory["progress_log"].get("rooms_completed") or []
+    shelf_visible = sum(1 for r in snapshot.get("refs") or [] if str(r.get("role") or "") == "img") >= 2
+    closeup = any(str(r.get("name") or "").startswith("Cất lại") for r in snapshot.get("refs") or [])
+    stamps = sorted(set(m.upper() for m in re.findall(_STAMP, text, re.IGNORECASE)))
+    if shelf_visible and closeup and len(stamps) == 1:
+        memory[_STAMP_WATCH] = {"value": stamps[0], "rooms": len(rooms), "step": step}
+        _put_unverified(memory, "selected_stamp", stamps[0], step=step, exact_text=stamps[0])
+        return
+    watch = memory.get(_STAMP_WATCH)
+    if not isinstance(watch, dict) or get_active_stamp(memory):
+        return
+    if len(rooms) > int(watch.get("rooms") or 0):
+        stamp = str(watch.get("value") or "")
+        _put_verified(memory, "selected_stamp", stamp, durability="durable", channel="room_progress",
+                      step=step, exact_text=f"{stamp} · phòng kệ ảnh đã mở khóa")
+        _remove_unverified(memory, "selected_stamp", stamp)
+
+
+def get_active_stamp(memory: Mapping[str, Any]) -> str:
+    facts = memory.get("verified_facts")
+    entry = facts.get("selected_stamp") if isinstance(facts, Mapping) else None
+    if isinstance(entry, Mapping) and str(entry.get("status") or "") not in ("needs_reverify", "unverified", "stale", "invalidated"):
+        return str(entry.get("value") or "")
+    return ""
+
+
 def update_memory(
     snapshot: Snapshot,
     memory: dict[str, Any],
@@ -169,16 +229,21 @@ def update_memory(
     step = int(snapshot_id[1]) if snapshot_id else int((ctx or {}).get("step_index") or 0)
     events = _read_page_events(memory, ctx)
 
+    wallet = _wallet_from_copy_rows(snapshot, text)
     if re.search(r"khay ví|thẻ ví thành viên", text, re.IGNORECASE):
         for key, pattern in (("wallet_receiver", _WALLET_RECEIVER), ("deposit_amount", _DEPOSIT_AMOUNT)):
-            if match := pattern.search(text):
+            if key not in wallet and (match := pattern.search(text)):
                 value = match[1].upper() if key == "wallet_receiver" else re.sub(r"[^0-9]", "", match[1])
-                _put_verified(memory, key, value, durability="durable", channel="dom_text",
-                              step=step, exact_text=match[0])
+                wallet[key] = (value, match[0])
+    for key, (value, exact) in wallet.items():
+        _put_verified(memory, key, value, durability="durable", channel="dom_text",
+                      step=step, exact_text=exact)
     if digit := _SHELF_DIGIT.search(text):
         _put_verified(memory, "shelf_digit", digit[1], durability="durable", channel="dom_text",
                       step=step, exact_text=digit[0])
     _remember_stamp(memory, text, snapshot.get("statuses") or [], step)
+    if not memory.get("selected_stamp"):
+        _watch_stamp(memory, snapshot, text, step)
 
     invalid = any(ref.get("aria_invalid") for ref in snapshot.get("refs") or [])
     form_rebuilt = events["form_rebuilt"] or snapshot.get("form_rebuilt")

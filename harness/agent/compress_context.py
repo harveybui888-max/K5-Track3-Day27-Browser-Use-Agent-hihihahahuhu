@@ -6,12 +6,15 @@ import re
 from typing import Any, Mapping
 
 from harness.runtime.types import Snapshot, StepContext
+from harness.policy import remember_vision_pick
 
 
 def compress_context(snapshot: Snapshot, route: Mapping[str, Any], ctx: StepContext, default_prompt: str) -> str:
     # Keep every fact, hypothesis, action record and room note. Compact only
     # whitespace in known JSON blocks and the current interactive ref array.
     # No regex rewriting of quoted strings, labels, amounts or DOM text.
+    # Kết quả công cụ thị giác chỉ xuất hiện trong prompt mặc định -> lưu cho chính sách $0 dùng ở bước sau.
+    remember_vision_pick(default_prompt, ctx)
     if not isinstance(default_prompt, str) or not default_prompt.strip():
         return "Quan sát snapshot hiện tại trước khi chọn hành động."
 

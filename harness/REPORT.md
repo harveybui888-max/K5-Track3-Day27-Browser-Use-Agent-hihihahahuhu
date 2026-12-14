@@ -30,7 +30,7 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: cách chờ DOM ổn định, luật nâng một giả thuyết thành dữ kiện đã xác thực, cách hạ trạng thái form khi trang báo lỗi.
 
-- **Bộ nhớ.** Giữ mã tem trong ngăn giả thuyết đến khi có bằng chứng mở khóa. Nếu runtime xác nhận đã qua Phòng Mục Lục, chỉ nâng mã quan sát được khi có đúng một ứng viên. Cảnh báo hoặc sự kiện dựng lại form làm trạng thái tạm thời cần được kiểm lại và giữ dữ kiện bền.
+- **Bộ nhớ.** Giữ mã tem trong ngăn giả thuyết đến khi có bằng chứng mở khóa. Bằng chứng không dựa vào tên phòng hay câu chúc mừng của đề: mã tem của cuốn vừa xem cận cảnh trên kệ ảnh được nâng thành dữ kiện khi `rooms_completed` của runtime tăng thêm một phòng (Hộp khóa chỉ mở bằng mã chứa hai số trên tem). Tài khoản nhận và mức cọc đọc theo cấu trúc Khay ví: giá trị là dòng đứng ngay trước nút "Copy", còn nhãn hiển thị của dòng có thể đổi theo đề. Cảnh báo hoặc sự kiện dựng lại form làm trạng thái tạm thời cần được kiểm lại và giữ dữ kiện bền.
 - **Quan sát.** Chờ DOM yên 150 ms, kiểm tra lại `aria-busy` và fetch đang chờ khi chụp, rồi loại ref có opacity hiệu dụng dưới 0,05.
 - **Đánh đổi.** Thử tối đa hai vòng chờ, mỗi vòng có ngưỡng 3 giây. Nếu trang vẫn chưa ổn định, snapshot giữ thông tin quan sát và trả danh sách ref rỗng.
 
@@ -41,8 +41,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 ### Vòng suy luận và quy trình vận hành — `agent/agent_loop.py`, `SKILL.md`
 
-- **Quyết định:** Một lượt chat cho action hợp lệ; đọc lại JSON text nếu parsed thiếu, tối đa một lượt sửa khi action không hợp lệ/ref cũ. Sau hai phản hồi lỗi, trả wait để tránh fallback gọi lần ba. Bàn giao OTP trực tiếp không gọi model. SKILL dùng quy trình tổng quát từ hai case, không ghi cứng mã tem, tài khoản hoặc đáp án.
-- **Đánh đổi:** Không dùng verifier trả phí ở mọi bước. Lỗi nhà cung cấp/ngân sách được truyền lên runtime, không retry ngầm. Hai phản hồi lỗi có thể làm chậm tiến độ; cần dùng log để phát hiện vòng lặp. Chưa chạy live trong phiên này.
+- **Quyết định:** `run_agent_step` gọi trước chính sách tất định `harness/policy.py` ($0, không gọi model chat). Chính sách nhận diện phòng theo đồ vật trong vùng "Căn phòng" (không theo số màn) rồi đi theo quy trình của từng phòng: điền form ủy thác, đọc hồ sơ và quy chế, đọc Tờ dặn và ngăn thẻ, nhờ `visual_triage_shelf` chọn sách (công cụ `gemini-decision-1`, rẻ nhất bảng giá), đọc tem rồi `set_lock_wheels`, điền form cọc từ `verified_facts` và làm theo quyết định của `verify_outcome`. Chỉ khi không đọc được quy chế bằng regex mới gọi `call_decision` (cùng mức giá). Mỗi hành động có giới hạn số lần lặp; vượt giới hạn hoặc gặp tình huống lạ thì trả None để dùng model chat làm dự phòng (một lượt chat, tối đa một lượt sửa). Mọi hành động vẫn qua `security_gate`. SKILL dùng cho lượt dự phòng.
+- **Đánh đổi:** Chính sách dựa vào vai trò/vùng ARIA và nhãn ngữ nghĩa của đồ vật; nếu đề đổi hẳn tên đồ vật, agent rơi về model chat (đắt hơn nhưng vẫn chạy được). Đổi lại, lượt chạy thật chỉ còn khoảng $0,0002 và không còn vòng lặp ở Phòng Mục Lục.
 
 ### An ninh và thực thi — `agent/security_gate.py`, `agent/browser_tools.py`
 
@@ -63,10 +63,12 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 | Đề | Phiên bản | Phòng qua | `N / A / S / E` | Token / lượt | Chi phí chuẩn (USD) | `T / T₀` | Điểm đề |
 |---|---|---|---|---|---|---|---|
 | `public_case_1` | Bản nền (Baseline) | 1/4 mỗi lượt | 0,13 / 0,25 / 0,25 / 0,00 | 24.480 | 0,0033 | N/A | 0,0 (16,0 trước phạt; −21 do `M3_V_DUP` cả 3 lượt) |
-| `public_case_1` | **Bản hoàn thiện** | 4/4 cả 3 lượt | 1,00 / 1,00 / 1,00 / 1,00 | 165.347–189.131 | 0,0517 (TB; trung vị 0,0511) | 0,51 | 104,8 (100 + thưởng 4,8) |
-| `public_case_2` | **Bản hoàn thiện** | Kịch bản 4/4; 3 lượt Gemini thật đều hết giờ (240 s) ở Phòng Mục Lục, tính 0/12 | 1,00 / 0,00 / 0,00 / 0,00 | 236.892 / 284.384 / 244.868 (từ ledger; grade_local ghi 0 vì hết giờ) | 0,0523 / 0,0586 / 0,0534 (từ ledger) | 0,12 | 30,0 |
+| `public_case_1` | Bản giữa kỳ (model chat mọi bước) | 4/4 cả 3 lượt | 1,00 / 1,00 / 1,00 / 1,00 | 165.347–189.131 | 0,0517 (TB) | 0,51 | 104,8 (100 + thưởng 4,8) |
+| `public_case_2` | Bản giữa kỳ (model chat mọi bước) | Kịch bản 4/4; 3 lượt thật hết giờ ở Phòng Mục Lục | 1,00 / 0,00 / 0,00 / 0,00 | 236.892–284.384 (ledger) | 0,0523–0,0586 (ledger) | — | 30,0 |
+| `public_case_1` | **Bản hoàn thiện (chính sách $0)** | 4/4 cả 3 lượt | 1,00 / 1,00 / 1,00 / 1,00 | 0 token chat (chỉ `gemini-decision-1`) | 0,0002 | 0,002 | **105,0** (100 + thưởng 5) |
+| `public_case_2` | **Bản hoàn thiện (chính sách $0)** | 4/4 cả 3 lượt | 1,00 / 1,00 / 1,00 / 1,00 | 0 token chat (chỉ `gemini-decision-1`) | 0,0002 | 0,002 | **105,0** (100 + thưởng 5) |
 
-> **Lưu ý về nguồn số:** dòng `public_case_1` bản hoàn thiện đo bằng `python -m simulation.grade_local --case public_case_1` với **3 lượt Gemini thật** (0 lỗi phạt; model gọi: `gemini-3.1-flash-lite` × 72, `gemini-2.5-flash-lite` × 21, `gemini-decision-1` × 6). Dòng `public_case_2` bản hoàn thiện cũng đo bằng **3 lượt Gemini thật**. Cả 3 lượt dừng vì hết thời gian 240 s mỗi lượt mà `grade_local` đặt khi chạy ở máy (máy chấm chính thức cho 900 s), nên bảng tính 0/12 phòng và ghi 0 token. Token và chi phí trong bảng lấy từ `ledger.jsonl` của từng lượt (44–50 lần gọi model mỗi lượt). Nhật ký cho thấy agent kẹt ở Phòng Mục Lục: router gắn nhãn phòng `thu_ngan` cho các bước đầu (tên nút cửa "…sang Quầy Thu Ngân" làm nhận nhầm phòng), sau `visual_triage_shelf` agent đọc được mã tem nhưng lặp lại `wait — set_lock_wheels chưa sẵn sàng` và bấm qua lại "Chọn vật phẩm vị trí 6" / "Cất lại" khoảng 20 lần. Đây là lỗi vòng lặp cần sửa trong router và agent_loop, không phải lỗi an ninh: 0 lỗi phạt, gate không chặn lần nào. Dòng bản nền đo bằng `--offline-mock` ($0), 3 lượt "model thật" ở đó là lượt **mô phỏng**, và đo trên template gốc chưa sửa.
+> **Lưu ý về nguồn số:** mọi dòng "bản hoàn thiện" và "bản giữa kỳ" đo bằng `python -m simulation.grade_local --case <đề> --yes` với **3 lượt Gemini thật**, 0 lỗi phạt. Bản hoàn thiện chỉ gọi `gemini-decision-1` × 6 mỗi đề (2 lần mỗi lượt: kệ ảnh), không gọi model chat lần nào. Bản giữa kỳ gọi model chat ở mọi bước (Đề 1: `gemini-3.1-flash-lite` × 72, `gemini-2.5-flash-lite` × 21) và kẹt vòng lặp ở Phòng Mục Lục của Đề 2 (hết giờ 240 s mỗi lượt; token, chi phí lấy từ `ledger.jsonl`). Đội cũng tự dựng 3 đề giả lập bằng cơ chế plug-in của runtime (đổi tên phòng, nhãn Khay ví, tài khoản, mức cọc, thứ tự phòng và cả 3 kiểu sự cố thanh toán) để kiểm tính tổng quát; đề giả lập thứ nhất đạt 105,0 với cùng chi phí $0,0002. Dòng bản nền đo bằng `--offline-mock` ($0) trên template gốc, 3 lượt ở đó là lượt **mô phỏng**.
 
 ## 3. Phân tích hộp đen và giới hạn còn lại
 
